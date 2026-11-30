@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from abs_kids_player import __version__
 from abs_kids_player.software_update import (
@@ -24,10 +24,12 @@ from abs_kids_player.software_update import (
     wait_for_update_display_ready,
 )
 from abs_kids_player.update_recovery import (
+    BACKGROUND_BLUETOOTH_PLAYER,
     OLED_SERVICE,
     PLAYER_SERVICES,
     PREVIOUS_RELEASE_REF,
     SETUP_SERVICE,
+    restore_background_bluetooth_player,
 )
 
 
@@ -43,6 +45,18 @@ FUTURE_RELEASES = RELEASES + (
 
 
 class SoftwareUpdateTest(unittest.TestCase):
+    def test_rollback_restarts_only_an_enabled_background_bluetooth_player(self):
+        check = ["systemctl", "is-enabled", "--quiet", BACKGROUND_BLUETOOTH_PLAYER]
+        start = ["systemctl", "start", BACKGROUND_BLUETOOTH_PLAYER]
+        runner = Mock()
+        restore_background_bluetooth_player(runner)
+        self.assertEqual(runner.call_args_list, [call(check, timeout=30), call(start, timeout=30)])
+
+        runner.reset_mock(side_effect=True)
+        runner.side_effect = subprocess.CalledProcessError(1, check)
+        restore_background_bluetooth_player(runner)
+        runner.assert_called_once_with(check, timeout=30)
+
     def test_version_parser_only_accepts_stable_semantic_versions(self) -> None:
         self.assertEqual(version_tuple("v1.2.3"), (1, 2, 3))
         self.assertEqual(version_tuple("1.2.3"), (1, 2, 3))

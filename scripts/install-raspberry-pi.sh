@@ -405,9 +405,18 @@ install_services() {
   sudo_run install -m 0644 "${deploy_dir}/audiobookshelf-player-captive-portal-dnsmasq.conf" \
     /etc/NetworkManager/dnsmasq-shared.d/audiobookshelf-player-captive-portal.conf
 
+  local receiver_drop_in=/etc/systemd/system/bluealsa.service.d
+  sudo_run install -d "$receiver_drop_in"
+  install_service_file 0644 "${deploy_dir}/chapter-bluealsa-receiver.conf" "$receiver_drop_in/chapter-bluealsa-receiver.conf"
+  local aplay_drop_in=/etc/systemd/system/bluealsa-aplay.service.d
+  sudo_run install -d "$aplay_drop_in"
+  install_service_file 0644 "${deploy_dir}/chapter-bluealsa-aplay.conf" "$aplay_drop_in/chapter-bluealsa-aplay.conf"
+
   sudo_run systemctl daemon-reload
+  sudo_run systemctl stop bluealsa-aplay.service
   sudo_run systemctl enable "${SERVICES[@]}"
   sudo_run systemctl enable --now bluealsa.service
+  sudo_run systemctl try-restart bluealsa.service
   rm -rf "$tmpdir"
 }
 

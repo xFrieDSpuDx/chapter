@@ -25,12 +25,13 @@
       var trigger = document.querySelector("[data-system-update-trigger]");
       var versionText = document.querySelector("[data-system-update-version]");
       var targetField = document.querySelector("[data-system-update-target]");
+      var offerField = document.querySelector("[data-system-update-offer]");
       var latestVersion = status.latestVersion ? "v" + status.latestVersion : "";
       if (status.phase === "installing") {
         softwareUpdateWasInstalling = true;
       }
       if (
-        softwareUpdateWasInstalling &&
+        softwareUpdateWasInstalling && !status.packageInstall &&
         (status.phase === "completed" || (status.phase === "current" && !status.updateAvailable))
       ) {
         softwareUpdateWasInstalling = false;
@@ -43,6 +44,8 @@
       if (status.phase === "installing") {
         if (status.installationStage === "rolling_back") {
           statusText.textContent = "Restoring previous version…";
+        } else if (status.installationStage === "downloading") {
+          statusText.textContent = "Downloading " + latestVersion + "…";
         } else if (status.installationStage === "verifying") {
           statusText.textContent = "Checking display and setup service…";
         } else {
@@ -56,6 +59,16 @@
         softwareUpdateWasInstalling = false;
         statusText.textContent = "Update failed";
         description.textContent = status.message || "The software update did not finish.";
+      } else if (status.phase === "sign-in") {
+        softwareUpdateWasInstalling = false;
+        statusText.textContent = "Sign in to check the update";
+        description.textContent = "Sign in as owner and reopen System.";
+      } else if (status.phase === "owner") {
+        statusText.textContent = "Owner sign-in required";
+        description.textContent = status.message;
+      } else if (status.phase === "checking") {
+        statusText.textContent = "Checking for updates…";
+        description.textContent = "";
       } else if (status.phase === "local") {
         statusText.textContent = "Local package installed";
         description.textContent = status.message || "";
@@ -68,7 +81,8 @@
         statusText.textContent = latestVersion + " available";
         description.textContent = "A newer stable version of Chapter is ready to install.";
       } else if (status.phase === "completed") {
-        statusText.textContent = "Up to date";
+        softwareUpdateWasInstalling = false;
+        statusText.textContent = status.packageInstall ? "Update complete" : "Up to date";
         description.textContent = status.message || "";
       } else {
         statusText.textContent = "Up to date";
@@ -80,8 +94,12 @@
       if (versionText) {
         versionText.textContent = latestVersion || "the latest release";
       }
-      if (targetField) {
-        targetField.value = status.updateAvailable ? status.latestVersion : "";
+      var version = status.updateAvailable ? status.latestVersion : "";
+      var offer = status.updateAvailable ? status.offerId || "" : "";
+      if (targetField && offerField && (targetField.value !== version || offerField.value !== offer)) {
+        closeConfirmation("update", false);
+        targetField.value = version;
+        offerField.value = offer;
       }
       if (trigger) {
         trigger.hidden = softwareUpdateWasInstalling || !status.updateAvailable;
@@ -95,12 +113,14 @@
       }
       systemUpdatePollTimer = window.setTimeout(
         refreshSystemUpdateStatus,
-        softwareUpdateWasInstalling ? 2000 : (status.phase === "error" ? 60000 : 900000)
+        softwareUpdateWasInstalling || status.phase === "checking" || status.checking ? 2000
+          : (status.packageInstall || status.phase === "error" ? 60000 : 900000)
       );
     }
     function refreshSystemUpdateStatus() {
       var request = new XMLHttpRequest();
       request.open("GET", "/system/update/status", true);
+      request.setRequestHeader("X-Requested-With", "fetch");
       request.onreadystatechange = function() {
         if (request.readyState !== 4) {
           return;
@@ -110,6 +130,10 @@
             applySystemUpdateStatus(JSON.parse(request.responseText));
             return;
           } catch (error) {}
+        }
+        if (request.status === 401) {
+          applySystemUpdateStatus({phase: "sign-in", updateAvailable: false});
+          return;
         }
         applySystemUpdateStatus({
           phase: "error",

@@ -13,6 +13,9 @@ All notable changes to Chapter Player for Audiobookshelf are documented here.
 
 ### Playback and controls
 
+- Play media from a phone through Chapter’s built-in speaker from the OLED Bluetooth menu or **Connections → Bluetooth** in the browser. Either interface can start receiver mode while idle. Pairing has a timed confirmation window. If a book was open, Chapter saves its place and offers Continue when the phone disconnects.
+- The installer reserves incoming Bluetooth audio for Chapter so the system’s background BlueALSA player cannot take over the phone stream or bypass Chapter’s volume limit.
+- Phone audio resumes receiver mode after a reboot, remembers the last connected phone, and shows the current track and artist when the phone shares them.
 - Continue on a downloaded book now picks up the latest online position, including a deliberate rewind in the Audiobookshelf browser. A newer unsynced edit on the Pi takes precedence. An open Chapter session that detects another player’s change pauses at that position, preventing stale progress from repeatedly overwriting it.
 - Pending progress updates retry independently for each book or podcast episode on the active account. A rejected update for one title no longer holds up the others.
 - Cancel a book while it opens or stop playback and save your place from either the OLED or the browser. A slow response from an earlier selection can no longer start that book over a newer selection.
@@ -23,6 +26,7 @@ All notable changes to Chapter Player for Audiobookshelf are documented here.
 
 ### Display and web interface
 
+- Added a Bluetooth page in Connections for finding, pairing, reconnecting and disconnecting speakers and headphones.
 - Set an OLED idle timeout, scheduled screen-off hours, or both. Playback continues with the screen off. The first dial turn or press wakes it without changing volume or selection. Fixed SH1122 frame addressing that could leave the panel dark at startup or on wake.
 - Added a 5% screen saver brightness and a choice of 12- or 24-hour clock. Low, nonzero Night mode settings keep the panel contrast above zero.
 - Redesigned Overview, Library, Downloads, Player and Settings for phones and larger screens, with theme choices, keyboard-accessible controls and live download updates. Overview can load while Wi-Fi status refreshes in the background. The OLED reuses its library view between dial turns.
@@ -30,6 +34,7 @@ All notable changes to Chapter Player for Audiobookshelf are documented here.
 
 ### Installation and guides
 
+- Local Debian installations with a configured release source can install compatible packages from System with an owner sign-in. The updater checks the reviewed package checksum and reuses the existing activation and rollback checks.
 - Release-managed installations use a root-owned checkout with health checks and recovery after an interrupted update. Reviewed local Debian upgrades include the previously accepted player for rollback and verify the dials, services and downloaded shelf after reboot.
 - Added an illustrated assembly guide, an interactive wiring diagram with individual wire tracing and optional WAGO power connections, a printable first-boot guide, and instructions for listening offline and handing a book between Chapter and Audiobookshelf.
 

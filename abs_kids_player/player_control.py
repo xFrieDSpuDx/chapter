@@ -59,6 +59,7 @@ class WebPlayerCommand:
     session_key: str = ""
     series: str = ""
     local_only: bool = False
+    device_address: str = ""
 
 
 class WebCommandInbox:
@@ -129,6 +130,7 @@ def queue_web_player_command(
     session_key: str = "",
     series: str = "",
     local_only: bool = False,
+    device_address: str = "",
 ) -> WebPlayerCommand:
     command = WebPlayerCommand(
         action=action,
@@ -143,6 +145,7 @@ def queue_web_player_command(
         session_key=session_key,
         series=series,
         local_only=local_only,
+        device_address=device_address,
     )
     path = commands_path()
     with lock_state_directory(path):
@@ -172,6 +175,7 @@ def consume_web_player_commands() -> list[WebPlayerCommand]:
             session_key=str(item.get("session_key") or ""),
             series=str(item.get("series") or ""),
             local_only=item.get("local_only") is True,
+            device_address=str(item.get("device_address") or ""),
         )
         for item in entries
         if isinstance(item, dict) and isinstance(item.get("action"), str) and item["action"]

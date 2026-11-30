@@ -28,6 +28,10 @@ SPLASH = "audiobookshelf-player-boot-splash.service"
 OLED_GPIO = Path("/run/chapter-oled-gpio")
 SPLASH_GPIO = Path("/run/chapter-splash-gpio")
 DROP_IN = "zzzzzzzzzzzz-chapter-local-release.conf"
+RECEIVER_PROFILE = Path("deploy/chapter-bluealsa-receiver.conf")
+BLUEALSA = "bluealsa.service"
+BLUEALSA_APLAY = "bluealsa-aplay.service"
+APLAY_GUARD = "chapter-bluealsa-aplay.conf"
 
 
 def run(*args: str, timeout=60) -> str:
@@ -137,6 +141,8 @@ def prepare_services():
             f"[Unit]\nConditionPathExists=!{CURRENT}\n[Service]\nWorkingDirectory={CURRENT}\nExecStart=\nExecStart=/usr/bin/false\n"
         ).encode(),
     )
+    # This policy also protects an earlier receiver build selected by rollback.
+    atomic_write(SYSTEMD / (BLUEALSA_APLAY + ".d") / APLAY_GUARD, (BUNDLE / APLAY_GUARD).read_bytes())
     run("systemctl", "daemon-reload")
 
 
@@ -297,12 +303,45 @@ def check_health(target, since):
     raise RuntimeError(f"Release health check timed out ({detail})")
 
 
+def select_receiver_profile(target):
+    destination = SYSTEMD / (BLUEALSA + ".d") / RECEIVER_PROFILE.name
+    source = target / RECEIVER_PROFILE
+    if not source.is_file():
+        if not destination.exists():
+            return False
+        destination.unlink()
+        sync_directory(destination.parent)
+    else:
+        data = source.read_bytes()
+        if destination.is_file() and destination.read_bytes() == data:
+            return False
+        atomic_write(destination, data)
+    run("systemctl", "daemon-reload")
+    return True
+
+
 def switch(target):
     run("systemctl", "stop", *LIVE, timeout=120)
+    profile_changed = select_receiver_profile(target)
+    receiver_enabled = (target / RECEIVER_PROFILE).is_file()
+    if receiver_enabled and property_of(BLUEALSA_APLAY, "LoadState") == "loaded":
+        run("systemctl", "stop", BLUEALSA_APLAY)
+    if profile_changed:
+        run("systemctl", "restart", BLUEALSA)
+        if not receiver_enabled:
+            restore_background_player()
     select_release(target)
     since = time.time()
     run("systemctl", "start", *LIVE, timeout=120)
     check_health(target, since)
+
+
+def restore_background_player():
+    try:
+        run("systemctl", "is-enabled", "--quiet", BLUEALSA_APLAY)
+    except subprocess.CalledProcessError:
+        return
+    run("systemctl", "start", BLUEALSA_APLAY)
 
 
 def save_baseline():
@@ -355,6 +394,7 @@ def activate(manifest):
 def recover():
     pending = RECORDS / "pending.json"
     if pending.exists() and json.loads(pending.read_bytes())["boot"] != BOOT_ID.read_text().strip():
+        select_receiver_profile(BUNDLE / "fallback")
         select_release(BUNDLE / "fallback")
         prepare_services()
         pending.unlink()

@@ -58,6 +58,16 @@ cd "$HOME" &&
 
 Look for **rollback passed** and the expected fallback ID. The selection survives reboot. Check **Installed software** again when you open Chapter. Rolling back the application keeps the current shelf and listening progress.
 
+## Enable in-app package updates
+
+First install a package that supports web updates using the SSH instructions above. This one-time upgrade adds the updater to an existing local Debian installation. A root administrator then selects a trusted GitHub repository for stable releases. A repository selected here can supply software that runs on the Pi as root. Use a repository whose release maintainers you trust. The browser never supplies a repository or package URL.
+
+Write a JSON file owned by root at `/etc/chapter-package-updates.json`, with permissions `0600`. Its only field should be `repository`, set to `owner/repository` for the selected public GitHub repository. Set up the Chapter owner login under **Settings → Security** and sign in. In **System → Software and recovery**, select **Update** and confirm the version shown. A service restart can sign you out. Sign in again and reopen **System** to check the outcome.
+
+Chapter checks the latest stable release for the asset `chapter-update-from-BUILD.deb`, where `BUILD` is the 12-character ID under **Installed software**. Maintainers build that asset using the matching previous Debian file and the new release's version. The fork's release must have a higher version than the running application. Chapter checks the asset's SHA-256 digest, version and fallback before changing the active build. If a release has no matching asset, the current installation stays active.
+
+Keep the bootstrap package as the SSH recovery route. The web update automatically tries its bundled previous build if activation fails. To go all the way back to the build before the bootstrap, use the bootstrap package's SSH rollback command above. The fallback runs against the live settings, downloads and saved listening positions.
+
 ## Build an upgrade from a checkout
 
 On a Debian build machine, use Bash, Git, Python 3.11 or newer, `dpkg-deb` (from `dpkg`) and `sha256sum` (from `coreutils`). Start in the root of the reviewed Chapter checkout containing `scripts/local_release/build.py`. The builder packages the runtime files in the working tree, including eligible untracked files. Check `git status --short` before building.

@@ -6,12 +6,16 @@ const os = require("node:os");
 const path = require("node:path");
 const {createInterface} = require("node:readline");
 
-async function startAppliance(t) {
+async function startAppliance(t, {packageUpdates = false, bluetooth = false} = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "chapter-browser-"));
   const password = randomUUID();
   const root = path.resolve(__dirname, "../..");
   const child = spawn(process.env.PYTHON || "python3", ["-B", path.join(__dirname, "appliance_fixture.py"), directory], {
-    cwd: root, env: {...process.env, HOME: directory, PYTHONPATH: root, CHAPTER_TEST_PASSWORD: password},
+    cwd: root, env: {
+      ...process.env, HOME: directory, PYTHONPATH: root, CHAPTER_TEST_PASSWORD: password,
+      CHAPTER_TEST_PACKAGE_UPDATES: packageUpdates ? "1" : "0",
+      CHAPTER_TEST_BLUETOOTH: bluetooth ? "1" : "0",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let errors = "";

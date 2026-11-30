@@ -42,7 +42,10 @@ class Screen(str, Enum):
     SLEEP_CONFIRM = "sleep_confirm"
     BLUETOOTH = "bluetooth"
     BLUETOOTH_DEVICES = "bluetooth_devices"
+    BLUETOOTH_RECEIVER = "bluetooth_receiver"
 
+
+BLUETOOTH_SCREENS = (Screen.BLUETOOTH, Screen.BLUETOOTH_DEVICES, Screen.BLUETOOTH_RECEIVER)
 
 class CommandType(str, Enum):
     PLAY_BOOK = "play_book"
@@ -65,6 +68,9 @@ class CommandType(str, Enum):
     CLEAR_LAST_PLAYBACK = "clear_last_playback"
     SET_BLUETOOTH_ENABLED = "set_bluetooth_enabled"
     CONFIRM_STILL_LISTENING = "confirm_still_listening"
+    START_RECEIVER = "start_receiver"
+    RECEIVER_SELECT = "receiver_select"
+    STOP_RECEIVER = "stop_receiver"
 
 
 @dataclass(frozen=True)
@@ -140,6 +146,7 @@ class ApplianceMenu:
         self.book_index = self._root_indexes[0] if self._root_indexes else 0
         self.resume_choice_index = 0
         self.startup_resume_state: LastPlaybackState | None = None
+        self.startup_resume_rewind = True
         self.startup_resume_index = 0
         self.confirm_yes = True
         self.chapter_confirm_direction = "next"
@@ -150,6 +157,7 @@ class ApplianceMenu:
         self.bluetooth_enabled = True
         self.bluetooth_connected = False
         self.bluetooth_index = 2
+        self.receiver_frame = TwoLineFrame("Bluetooth audio", "Starting…")
         self.bluetooth_return_screen = Screen.LIBRARY
         self.speakers = SpeakerPicker()
         self.session: PlaybackSession | None = None
@@ -169,7 +177,7 @@ class ApplianceMenu:
     def set_books(self, books: list[Book]) -> None:
         selected_id = self.books[self.book_index].id if self.books else None
         resume_open = self.screen == Screen.RESUME_CHOICE or (
-            self.screen in (Screen.BLUETOOTH, Screen.BLUETOOTH_DEVICES)
+            self.screen in BLUETOOTH_SCREENS
             and self.bluetooth_return_screen == Screen.RESUME_CHOICE
         )
         choice = self.resume_options[self.resume_choice_index] if resume_open else None
@@ -193,7 +201,7 @@ class ApplianceMenu:
         if self._root_indexes and self.book_index not in self._root_positions:
             self.book_index = self._root_indexes[0]
         self.clear_section_letter()
-        if self.screen == Screen.RESUME_CHOICE or (not books and self.session is None and self.screen not in (Screen.BLUETOOTH, Screen.BLUETOOTH_DEVICES)):
+        if self.screen == Screen.RESUME_CHOICE or (not books and self.session is None and self.screen not in BLUETOOTH_SCREENS):
             self.screen = Screen.BROWSE if self.resume_from_browse and books else Screen.LIBRARY
         if self.bluetooth_return_screen == Screen.RESUME_CHOICE:
             self.bluetooth_return_screen = Screen.LIBRARY
@@ -276,8 +284,9 @@ class ApplianceMenu:
         self.reset_title_scroll()
         self.screen = Screen.PLAYING
 
-    def set_startup_resume(self, state: LastPlaybackState | None) -> None:
+    def set_startup_resume(self, state: LastPlaybackState | None, *, rewind: bool = True) -> None:
         self.startup_resume_state = state if state and state.is_ready else None
+        self.startup_resume_rewind = rewind
         self.startup_resume_index = 0
         if self.startup_resume_state is not None:
             self.screen = Screen.STARTUP_RESUME
@@ -345,7 +354,7 @@ class ApplianceMenu:
             self.confirm_yes = selected_index == 0
             self.chapter_confirm_elapsed = 0.0
         elif self.screen == Screen.BLUETOOTH:
-            self.bluetooth_index = clamp(self.bluetooth_index + direction, 0, 2)
+            self.bluetooth_index = clamp(self.bluetooth_index + direction, 0, len(self.bluetooth_options) - 1)
         elif self.screen == Screen.BLUETOOTH_DEVICES:
             self.speakers.rotate(direction)
 
@@ -402,7 +411,9 @@ class ApplianceMenu:
                     book_id=state.book_id,
                     episode_id=state.episode_id,
                     start_over=False,
-                    resume_time=power_off_resume_time(state.current_time),
+                    resume_time=(
+                        power_off_resume_time(state.current_time) if self.startup_resume_rewind else state.current_time
+                    ),
                     local_only=self.offline,
                 )
             ]
@@ -492,6 +503,12 @@ class ApplianceMenu:
                 self.screen = Screen.BLUETOOTH_DEVICES
                 self.speakers.open()
                 return []
+            if option == "Phone":
+                self.open_phone_receiver()
+                return [MenuCommand(CommandType.START_RECEIVER)]
+
+        if self.screen == Screen.BLUETOOTH_RECEIVER:
+            return [MenuCommand(CommandType.RECEIVER_SELECT)]
 
         if self.screen == Screen.BLUETOOTH_DEVICES:
             if not self.speakers.select():
@@ -515,6 +532,8 @@ class ApplianceMenu:
     def hold_nav(self, bluetooth_enabled: bool = True, bluetooth_connected: bool = False) -> list[MenuCommand]:
         if self.screen == Screen.SLEEP_CONFIRM:
             return []
+        if self.screen == Screen.BLUETOOTH_RECEIVER:
+            return [MenuCommand(CommandType.STOP_RECEIVER)]
         if self.screen in (Screen.BLUETOOTH, Screen.BLUETOOTH_DEVICES):
             self.speakers.close()
             self.screen = Screen.LIBRARY
@@ -529,6 +548,12 @@ class ApplianceMenu:
         self.bluetooth_connected = bluetooth_connected
         self.bluetooth_index = 2 if bluetooth_enabled else 1
         self.screen = Screen.BLUETOOTH
+
+    def open_phone_receiver(self) -> None:
+        if self.screen not in BLUETOOTH_SCREENS:
+            self.bluetooth_return_screen = self.screen
+        self.receiver_frame = TwoLineFrame("Bluetooth audio", "Starting…")
+        self.screen = Screen.BLUETOOTH_RECEIVER
 
     def set_bluetooth_enabled(self, enabled: bool) -> None:
         self.bluetooth_enabled = enabled
@@ -618,6 +643,9 @@ class ApplianceMenu:
         if self.screen == Screen.BLUETOOTH_DEVICES:
             return self.speakers.frame()
 
+        if self.screen == Screen.BLUETOOTH_RECEIVER:
+            return self.receiver_frame
+
         return TwoLineFrame("Loading", "")
 
     def spoken_selection(self) -> SpokenSelection | None:
@@ -653,11 +681,12 @@ class ApplianceMenu:
         return None
 
     @property
-    def bluetooth_options(self) -> tuple[str, str, str]:
+    def bluetooth_options(self) -> tuple[str, ...]:
         return (
             "Back",
             "Disable" if self.bluetooth_enabled else "Enable",
             "Speakers",
+            "Phone",
         )
 
     def render_volume(self) -> VolumeFrame:

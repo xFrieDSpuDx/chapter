@@ -218,7 +218,7 @@ class OledInputTest(unittest.TestCase):
         rendered = menu.render()
         self.assertIsInstance(rendered, BluetoothMenuFrame)
         self.assertFalse(rendered.enabled)
-        self.assertEqual(rendered.options, ("Back", "Enable", "Speakers"))
+        self.assertEqual(rendered.options, ("Back", "Enable", "Speakers", "Phone"))
 
     def test_volume_click_mute_requests_playback_pause(self) -> None:
         events = queue.SimpleQueue()

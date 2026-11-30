@@ -306,7 +306,7 @@ class SetupViewsTest(unittest.TestCase):
         self.assertIn("refreshSystemUpdateStatus()", SETUP_SCRIPT)
         self.assertIn("softwareUpdateWasInstalling = true", SETUP_SCRIPT)
         self.assertIn('statusText.textContent = "Finishing update..."', SETUP_SCRIPT)
-        self.assertIn("softwareUpdateWasInstalling ? 2000", SETUP_SCRIPT)
+        self.assertIn('name="offer_id" data-system-update-offer', html)
         self.assertIn('window.location.replace("/")', SETUP_SCRIPT)
         self.assertIn("description.hidden = !description.textContent.trim()", SETUP_SCRIPT)
         self.assertNotIn("This player is running the latest stable version of Chapter.", PAGE)

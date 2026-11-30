@@ -63,12 +63,31 @@ In **Library**, open a book’s **ⓘ → Add to listening queue**. To see the o
 
 ## Use a Bluetooth speaker
 
+In the web interface, open **Connections → Bluetooth** and select **Find speakers**. Put a new speaker or headphones into pairing mode beforehand. Select **Pair and connect** for a new device or **Connect** for a saved one. To switch to the built-in speaker, choose **Disconnect** beside the device. If a step fails, the page names it so you can retry.
+
+On Chapter itself, use the Select dial.
+
 1. Turn on the speaker. For a new speaker, put it into pairing mode. On Chapter, hold **Select** for three seconds. Opening Bluetooth pauses playback.
 2. If Bluetooth is off, choose **Enable**. Open **Speakers**. Names appear as Chapter finds them. Choose the name under **Pair speaker** for a new speaker or **Reconnect** for a saved one.
 3. If a step fails, the heading names the failed step. Wake the speaker or disconnect it from its other player, then choose **Retry**. Use **Search again** to repeat discovery.
 4. Hold **Select** for three seconds to return to Library. Resume the book. To return to the built-in speaker, select the connected speaker’s name under **Disconnect**. Its pairing is saved.
 
 For a route check, stop the book, unmute Chapter and open **Connections → Check output and test sound**. Choose **Test speaker** or **Test Bluetooth** to hear a short chime. Chapter remembers volume separately for the built-in speaker and Bluetooth output, and restores the saved volume after reboot. **Settings → Sound and feedback** has separate controls for knob clicks and spoken menus.
+
+## Play phone audio through Chapter
+
+You can start phone audio while Chapter is idle.
+
+1. On Chapter, hold **Select** for three seconds and choose **Phone**. In the browser, go to **Connections → Bluetooth → Start phone audio**.
+2. Open Bluetooth settings on the phone and choose the Pi’s name, such as **chapter-player**. Choose **Confirm pairing** in the browser or press **Select** on Chapter when prompted. If a passkey appears, confirm only when both displays agree. The pairing window lasts 90 seconds. A phone you have paired before can connect from its saved Bluetooth devices.
+3. If Chapter asks you to **Allow phone audio**, confirm in the browser or press **Select** on Chapter. Choose Chapter from the phone's audio output list and play audio in any app. Chapter uses its built-in speaker. The **Volume** dial and Night mode limit apply.
+4. Choose **Stop phone audio** in the browser or hold **Select** on Chapter to return to books. If a book was open, Chapter offers **Continue** at its saved position.
+
+Chapter displays the track title and artist on the OLED and Bluetooth page when the phone app shares them. If you pause, Chapter stays connected and shows **Play audio on phone** until playback resumes. The Night mode limit caps the volume set on Chapter.
+
+After a phone connects successfully, Phone audio stays on until you stop it. It waits for the same phone if you go out of range. After a reboot, Chapter tries to reconnect that phone without opening pairing. If you see **Connect saved phone**, choose Chapter from the phone’s saved Bluetooth devices.
+
+If pairing times out, reopen receiver mode to try again. If Chapter shows **Phone linked · Media audio unavailable**, disconnect Chapter in the phone's Bluetooth settings, start phone audio on Chapter again, then reconnect from the phone.
 
 ## Manage the player
 

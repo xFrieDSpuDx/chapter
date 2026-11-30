@@ -317,12 +317,13 @@ def render_system_card(csrf_token: str = "") -> str:
         <button type="button" aria-expanded="false" aria-controls="confirm-update" data-confirm-trigger="update" data-system-update-trigger hidden>Update</button>
         <div class="confirmation-panel update-confirmation" id="confirm-update" data-confirm-panel="update" hidden>
           <strong>Install <span data-system-update-version>the latest release</span>?</strong>
-          <p>Playback will pause while Chapter updates and checks both services. If either check fails, Chapter restores the previous build.</p>
+          <p>Playback will pause while Chapter updates. If verification fails, Chapter restores the previous build. You may need to sign in again after it restarts.</p>
           <div class="confirmation-actions">
             <button class="secondary" type="button" data-confirm-cancel>Cancel</button>
             <form method="post" action="/system/update">
               {csrf_input}
               <input type="hidden" name="version" data-system-update-target>
+              <input type="hidden" name="offer_id" data-system-update-offer>
               <button type="submit">Install Update</button>
             </form>
           </div>

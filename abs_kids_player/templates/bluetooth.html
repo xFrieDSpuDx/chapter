@@ -1,0 +1,25 @@
+<header class="page-heading"><h1>Bluetooth</h1></header>
+<div class="divider-stack" data-bluetooth-page>
+  <section class="divider-section" aria-labelledby="phone-heading">
+    <h2 id="phone-heading">Phone audio</h2>
+    <p>Play audio from your phone through Chapter’s built-in speaker.</p>
+    <p data-receiver-status aria-live="polite">Checking player…</p>
+    <p class="hint" data-receiver-help hidden>Choose Chapter in your phone’s Bluetooth settings. Check that any pairing code matches, then confirm here or on Chapter.</p>
+    <div class="form-footer">
+      <button type="button" data-bluetooth-action="receiver_start" disabled>Start phone audio</button>
+      <button type="button" data-bluetooth-action="receiver_stop" class="secondary" hidden>Stop phone audio</button>
+      <button type="button" data-bluetooth-action="receiver_confirm" hidden>Confirm pairing</button>
+    </div>
+  </section>
+  <section class="divider-section" aria-labelledby="speakers-heading">
+    <h2 id="speakers-heading">Speakers and headphones</h2>
+    <p class="hint">Put a new speaker or headphones in pairing mode before searching.</p>
+    <p data-speaker-status aria-live="polite"></p>
+    <div class="form-footer">
+      <button type="button" data-bluetooth-action="speaker_scan" disabled>Find speakers</button>
+      <button type="button" data-bluetooth-action="speaker_cancel" class="secondary" hidden>Cancel</button>
+    </div>
+    <ul data-speaker-list class="resource-list row-dividers" aria-label="Bluetooth devices"></ul>
+  </section>
+  <p class="message" data-bluetooth-feedback role="status" hidden></p>
+</div>

@@ -3,7 +3,7 @@
 import queue
 import threading
 import traceback
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Callable
 
 from .audio_output_test import AudioOutputTest
@@ -13,6 +13,7 @@ from .bluetooth_audio import (
     connected_bluetooth_audio_device,
     set_bluetooth_power,
 )
+from .bluetooth_picker import SpeakerPicker
 from .display_frames import DisplayFrame, TwoLineFrame
 from .playback_owner import PlaybackOwner
 from .rotary_ui import ApplianceMenu, CommandType, MenuCommand, Screen
@@ -76,6 +77,8 @@ class OledBluetooth:
         self.enabled = False
         self.connected = False
         self.used = False
+        self.web_picker = False
+        self.speaker_message = ""
         self.status_results: queue.SimpleQueue[BluetoothStatusResult] = queue.SimpleQueue()
         self.results: queue.SimpleQueue[BluetoothActionResult] = queue.SimpleQueue()
 
@@ -103,12 +106,13 @@ class OledBluetooth:
             changed = True
 
     def poll_picker(self, menu: ApplianceMenu) -> None:
-        if menu.screen == Screen.BLUETOOTH_DEVICES:
+        if menu.screen == Screen.BLUETOOTH_DEVICES or self.web_picker:
             result = menu.speakers.poll()
             if menu.speakers.powered:
                 self.enabled = True
                 menu.set_bluetooth_enabled(True)
             if result is not None:
+                self.web_picker = False
                 self.results.put(result)
         elif menu.speakers.active:
             menu.speakers.close()
@@ -142,6 +146,52 @@ class OledBluetooth:
                         audio_test.bluetooth_address = ""
                     playback.set_bluetooth_output_enabled(self.connected)
                 playback.refresh_audio_output()
+            if result.success and result.enabled is False:
+                menu.speakers.devices = ()
+                self.speaker_message = "Bluetooth is off. Choose Find speakers to turn it on."
+            elif result.device_name and result.success:
+                self.speaker_message = (
+                    f"Connected to {result.device_name}" if result.connected else f"Disconnected from {result.device_name}"
+                )
             if result.device_address and menu.screen == Screen.BLUETOOTH_DEVICES:
                 menu.close_bluetooth_menu()
             overlay = bluetooth_result_frame(result)
+
+    def web_speaker_action(self, picker: SpeakerPicker, action: str, address: str) -> bool:
+        if action == "speaker_cancel":
+            picker.close()
+            self.web_picker = False
+            self.speaker_message = "Cancelled"
+            return True
+        if action == "speaker_scan":
+            picker.open()
+            applied = True
+        else:
+            applied = picker.request(address, disconnect=action == "speaker_disconnect")
+        if applied:
+            self.used = True
+            self.web_picker = True
+            self.speaker_message = ""
+        return applied
+
+    def speaker_status(self, picker: SpeakerPicker) -> dict:
+        stage = picker.stage if picker.active else ""
+        if not stage:
+            message = self.speaker_message
+            if not message:
+                if picker.active and not picker.devices:
+                    message = "No speakers found. Put your speaker in pairing mode and try again."
+                else:
+                    message = "Choose Find speakers to see paired and nearby speakers."
+        elif picker.failed:
+            message = f"{stage} failed. Try again."
+        elif stage == "Discovery":
+            message = "Searching for speakers…"
+        else:
+            message = f"{stage}…"
+        return {
+            "devices": [asdict(speaker) for speaker in picker.devices],
+            "message": message,
+            "scanning": stage == "Discovery" and not picker.failed,
+            "connecting": bool(stage and stage != "Discovery" and not picker.failed),
+        }

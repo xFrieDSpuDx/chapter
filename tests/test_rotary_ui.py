@@ -612,7 +612,7 @@ class ApplianceMenuTest(unittest.TestCase):
         self.assertEqual(commands[0].type, CommandType.PAUSE_PLAYBACK)
         self.assertIsInstance(frame, BluetoothMenuFrame)
         self.assertTrue(frame.enabled)
-        self.assertEqual(frame.options, ("Back", "Disable", "Speakers"))
+        self.assertEqual(frame.options, ("Back", "Disable", "Speakers", "Phone"))
         self.assertEqual(frame.selected_index, 2)
 
     def test_bluetooth_menu_can_disable_bluetooth(self) -> None:
@@ -627,7 +627,7 @@ class ApplianceMenuTest(unittest.TestCase):
         self.assertFalse(command.bluetooth_enabled)
         self.assertIsInstance(frame, BluetoothMenuFrame)
         self.assertFalse(frame.enabled)
-        self.assertEqual(frame.options, ("Back", "Enable", "Speakers"))
+        self.assertEqual(frame.options, ("Back", "Enable", "Speakers", "Phone"))
 
     def test_bluetooth_device_list_shortens_long_names_before_marker(self) -> None:
         frame = BluetoothDevicesFrame(

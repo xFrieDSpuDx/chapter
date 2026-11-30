@@ -5,6 +5,7 @@ from unittest.mock import Mock, call, patch
 
 from abs_kids_player.display_frames import (
     SCREEN_OFF,
+    BluetoothMenuFrame,
     HomeFrame,
     PlayingFrame,
     ScreenSaverFrame,
@@ -177,6 +178,31 @@ class OledDisplayTest(unittest.TestCase):
         self.assertTrue(all(left[2] < right[0] for left, right in zip(boxes, boxes[1:])))
         self.assertEqual(boxes[-1], (227, 40, 251, 58))
         self.assertEqual([call.kwargs["fill"] for call in labels], [255, 255, 255, 255, 0])
+
+    def test_bluetooth_menu_fits_full_labels_with_a_narrower_back_button(self) -> None:
+        display = object.__new__(Sh1122Display)
+        display.draw = Mock()
+        label_widths = {"Back": 30, "Disable": 48, "Enable": 43, "Speakers": 59, "Phone": 38}
+        display.draw.textbbox.side_effect = lambda _xy, text, font: (
+            0, 0, label_widths.get(text, len(text) * 7), 12
+        )
+        display.font_top = display.font_bottom = object()
+        display.draw_centered_in_box = Mock()
+
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                options = ("Back", "Disable" if enabled else "Enable", "Speakers", "Phone")
+                display.draw_centered_in_box.reset_mock()
+                display.draw_bluetooth_menu(BluetoothMenuFrame(enabled, options=options))
+
+                labels = display.draw_centered_in_box.call_args_list
+                self.assertEqual(tuple(call.args[0] for call in labels), options)
+                boxes = [call.args[2] for call in labels]
+                widths = [right - left for left, _, right, _ in boxes]
+                self.assertEqual((boxes[0][0], boxes[-1][2]), (5, 251))
+                self.assertTrue(all(left[2] < right[0] for left, right in zip(boxes, boxes[1:])))
+                self.assertLess(widths[0], min(widths[1:]))
+                self.assertLess(widths[0], 58)
 
     def test_oled_text_uses_ascii_apostrophes(self) -> None:
         self.assertEqual(oled_safe_text("Charlotte\u2019s Web"), "Charlotte's Web")
