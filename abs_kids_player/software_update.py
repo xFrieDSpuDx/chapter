@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -61,6 +61,7 @@ class SoftwareUpdateState:
     message: str = ""
     updated_at: float = 0.0
     display_ready: bool = False
+    boot_id: str = ""
 
 
 def run_command(args: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
@@ -164,10 +165,18 @@ def update_state_is_active(
 ) -> bool:
     current_time = time.time() if now is None else now
     return (
-        state.phase in ("installing", "verifying", "rolling_back")
+        state.phase in ("downloading", "installing", "verifying", "rolling_back")
+        and (not state.boot_id or state.boot_id == current_boot_id())
         and state.updated_at > 0
         and current_time - state.updated_at < STALE_UPDATE_SECONDS
     )
+
+
+def current_boot_id() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
 
 
 def update_state_path() -> Path:
@@ -188,6 +197,7 @@ def load_update_state() -> SoftwareUpdateState:
                 message=str(data.get("message", "")),
                 updated_at=float(data.get("updated_at") or 0),
                 display_ready=bool(data.get("display_ready")),
+                boot_id=str(data.get("boot_id") or ""),
             )
     except (OSError, TypeError, ValueError):
         pass
@@ -204,15 +214,7 @@ def mark_update_display_ready() -> bool:
         return False
     if state.display_ready:
         return True
-    save_update_state(
-        SoftwareUpdateState(
-            phase=state.phase,
-            target_version=state.target_version,
-            message=state.message,
-            updated_at=state.updated_at,
-            display_ready=True,
-        )
-    )
+    save_update_state(replace(state, display_ready=True))
     return True
 
 

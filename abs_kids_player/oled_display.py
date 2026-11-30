@@ -341,7 +341,7 @@ class Sh1122Display:
     def draw_bluetooth_menu(self, frame: BluetoothMenuFrame) -> None:
         title = fit_text(self.draw, frame.top, self.font_top, self.width)
         self.draw_centered_text(title, self.font_top, y=9, fill=255)
-        self.draw_option_row(frame.options, frame.selected_index, y=40)
+        self.draw_option_row(frame.options, frame.selected_index, y=40, size_to_labels=True)
 
     def draw_bluetooth_devices(self, frame: BluetoothDevicesFrame) -> None:
         title = fit_text(self.draw, frame.top, self.font_top, self.width)
@@ -350,34 +350,45 @@ class Sh1122Display:
         self.draw_centered_text(bottom, self.font_bottom, y=40, fill=180)
 
     def draw_option_row(
-        self, options: tuple[str, ...], selected_index: int, y: int, *, last_option_width: int = 0
+        self, options: tuple[str, ...], selected_index: int, y: int, *,
+        last_option_width: int = 0, size_to_labels: bool = False,
     ) -> None:
         margin = 5
         gap = 4
         option_h = 18
+        text_padding = 8
         count = max(1, len(options))
         regular_count = max(1, count - bool(last_option_width))
         available_width = self.width - margin * 2 - gap * (count - 1)
         option_w = (available_width - last_option_width) // regular_count
-        for index, option in enumerate(options):
-            if count == 1:
-                option_w = min(90, self.width - margin * 2)
-                x = (self.width - option_w) // 2
-                right = x + option_w
-            elif last_option_width and index == count - 1:
+        widths = [option_w] * count
+        x = margin
+        if count == 1:
+            widths[0] = min(90, available_width)
+            x = (self.width - widths[0]) // 2
+        elif size_to_labels and not last_option_width:
+            fitted = [
+                text_width(self.draw, option, self.font_bottom) + text_padding for option in options
+            ]
+            remaining = available_width - sum(fitted)
+            if remaining >= 0:
+                widths = [width + remaining // count for width in fitted]
+        for index, (option, width) in enumerate(zip(options, widths)):
+            if count > 1 and index == count - 1:
                 right = self.width - margin
-                x = right - last_option_width
+                if last_option_width:
+                    x = right - last_option_width
             else:
-                x = margin + index * (option_w + gap)
-                right = self.width - margin if index == count - 1 else x + option_w
+                right = x + width
             box = (x, y, right, y + option_h)
             selected = index == selected_index
             fill = 255 if selected else 0
             outline = 255 if selected else 120
             text_fill = 0 if selected else 255
             self.draw.rounded_rectangle(box, radius=3, fill=fill, outline=outline)
-            label = fit_text(self.draw, option, self.font_bottom, max(1, right - x - 8))
+            label = fit_text(self.draw, option, self.font_bottom, max(1, right - x - text_padding))
             self.draw_centered_in_box(label, self.font_bottom, box, fill=text_fill)
+            x = right + gap
 
     def draw_wifi_setup(self, frame: WifiSetupFrame) -> None:
         top = fit_text(self.draw, frame.top, self.font_bottom, self.width)

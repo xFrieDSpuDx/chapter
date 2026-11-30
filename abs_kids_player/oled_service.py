@@ -29,6 +29,8 @@ from .bluetooth_audio import (
     set_bluetooth_power,
 )
 from .bluetooth_picker import SpeakerPicker
+from .bluetooth_receiver import receiver_gain
+from .bluetooth_receiver_state import load_receiver_phone
 from .build_info import log_installed_build
 from .catalogue_settings import (
     CATALOGUE_COMMAND,
@@ -97,6 +99,7 @@ from .oled_presentation import frame_with_status_indicators as frame_with_status
 from .oled_presentation import refresh_home_cache as refresh_home_cache
 from .oled_presentation import scrolled_home_frame as scrolled_home_frame
 from .oled_presentation import update_display_brightness as update_display_brightness
+from .oled_receiver import OledReceiver
 from .oled_shelf import OledShelf
 from .oled_web_status import (
     WebStatusPublisher,
@@ -134,6 +137,7 @@ from .rotary_ui import (
     ApplianceMenu,
     CommandType,
     MenuCommand,
+    Screen,
     SpokenSelection,
     book_is_podcast,
 )
@@ -149,6 +153,12 @@ from .volume_controls import (
     effective_muted,
     restored_audible_volume_state,
     unmuted_volume,
+)
+from .web_bluetooth import (
+    BLUETOOTH_ACTIONS,
+    SPEAKER_ACTIONS,
+    BluetoothStatusPublisher,
+    valid_target,
 )
 from .wifi import SETUP_HOTSPOT_SSID, WifiStatus, wifi_status
 
@@ -356,6 +366,7 @@ def handle_web_player_commands(
     night_volume_limit: int = 100,
     request_book: Callable[[WebPlayerCommand], None] | None = None,
     listening_control: Callable[[WebPlayerCommand], bool | Future[bool]] | None = None,
+    receiver_active: bool = False,
 ) -> tuple[int, bool, bool, bool]:
     changed = False
     refresh_library = False
@@ -363,13 +374,16 @@ def handle_web_player_commands(
         commands = consume_web_player_commands()
     for index, command in enumerate(commands):
         try:
+            if receiver_active and command.action not in ("volume", "mute", "unmute", "reload_catalogue"):
+                save_command_result(command, "rejected")
+                continue
             if command.action in ("stop", "cancel_open"):
                 matches = command.catalogue_key == catalogue_status_key(load_config())
                 changed = True
                 applied = matches and end_book_selection(playback, menu, command.session_key)
                 save_command_result(command, "applied" if applied else "superseded")
                 continue
-            if requires_active_session(command) and not session_matches(playback, command):
+            if not receiver_active and requires_active_session(command) and not session_matches(playback, command):
                 save_command_result(command, "superseded")
                 continue
             if command.action == "volume" and index + 1 < len(commands):
@@ -443,10 +457,13 @@ def handle_web_player_commands(
 
             if command.action == "volume" and command.value is not None:
                 target = min(max(command.value, 0), 100)
-                applied_volume = playback.set_volume_state(target, target == 0)
+                applied_volume = (
+                    playback.set_volume_state(target, target == 0, output="speaker")
+                    if receiver_active else playback.set_volume_state(target, target == 0)
+                )
                 volume_percent = target
                 muted = volume_percent <= 0
-                if volume_percent <= 0 and playback.pause(sync=False):
+                if not receiver_active and volume_percent <= 0 and playback.pause(sync=False):
                     menu.update_playback(playback.current_time, playback.is_playing)
                 if isinstance(applied_volume, Future):
                     applied_volume.add_done_callback(
@@ -459,7 +476,11 @@ def handle_web_player_commands(
                 changed = True
                 continue
             if command.action in ("mute", "unmute"):
-                if command.action == "mute":
+                if receiver_active:
+                    if command.action == "unmute":
+                        volume_percent = volume_percent or DEFAULT_UNMUTE_VOLUME_PERCENT
+                    applied_mute = playback.set_volume_state(volume_percent, command.action == "mute", output="speaker")
+                elif command.action == "mute":
                     applied_mute = playback.pause_for_mute(sync=True, percent=volume_percent)
                 else:
                     target = volume_percent or DEFAULT_UNMUTE_VOLUME_PERCENT
@@ -576,8 +597,10 @@ class OledServiceLoop:
         self.listening_details = ListeningDetailsPublisher()
         self.web_status = WebStatusPublisher(save_web_player_status)
         self.web_commands = WebCommandInbox(consume_web_player_commands)
+        self.bluetooth_status = BluetoothStatusPublisher()
         log_installed_build("OLED")
         self.gst_runtime = GStreamerRuntime()
+        self.receiver = OledReceiver(self.gst_runtime.load, saved_phone=load_receiver_phone())
         self.playback = PlaybackOwner(
             GStreamerPlayback(progress_sync=self.progress_sync, runtime=self.gst_runtime),
             startup_reporter=record_startup_sample,
@@ -734,6 +757,8 @@ class OledServiceLoop:
         self.last_playback_state_save = 0.0
         self.last_is_playing = self.playback.is_playing
         self.first_menu_drawn = False
+        if self.receiver.saved_phone:
+            self.start_receiver(self.last_loop_at, restore=True)
 
     def run(self, shutdown: Shutdown) -> None:
         while not shutdown.requested:
@@ -777,17 +802,49 @@ class OledServiceLoop:
         output_changed = self.sync_output_volume()
         brightness = self.apply_listening_preferences(local_time)
         overlay = self.handle_dials(now, menu_elapsed, woke_panel, brightness, output_changed)
+        overlay = self.poll_receiver(overlay, now)
         overlay = self.run_web_commands(overlay, now, brightness)
+        self.bluetooth_status.publish(self.bluetooth_snapshot(), now)
+        if not self.receiver.active:
+            overlay = self.tick_audiobooks(overlay, now, menu_elapsed)
+        self.screen.update_overlay(overlay, now, loading=self.playback.loading_book)
+        if not self.receiver.active:
+            self.update_sleep_timers(now, elapsed)
+        self.publish_playback_transition()
+        self.draw_frame(status, now, brightness)
+
+    def tick_audiobooks(
+        self, overlay: DisplayFrame | None, now: float, menu_elapsed: float
+    ) -> DisplayFrame | None:
         self.poll_catalogue(now)
         overlay = self.advance_book_request(overlay, now)
         overlay = self.poll_bookmarks(overlay)
         overlay = self.poll_podcasts(overlay)
         self.poll_spoken_navigation()
-        overlay = self.poll_playback(overlay, now, menu_elapsed)
-        self.screen.update_overlay(overlay, now, loading=self.playback.loading_book)
-        self.update_sleep_timers(now, elapsed)
-        self.publish_playback_transition()
-        self.draw_frame(status, now, brightness)
+        return self.poll_playback(overlay, now, menu_elapsed)
+
+    def poll_receiver(self, overlay: DisplayFrame | None, now: float) -> DisplayFrame | None:
+        notice = self.receiver.poll(receiver_gain(self.volume, self.muted, self.night_volume_limit))
+        if notice is None:
+            if self.receiver.active:
+                self.menu.receiver_frame = self.receiver.frame
+            return overlay
+        self.screen.overlay = None
+        self.screen.invalidate_home(now)
+        if not notice.finished:
+            self.menu.receiver_frame = notice.frame
+            return None
+        if self.receiver.saved_book or (self.menu.session is not None and self.playback.session is None):
+            self.menu.reset_to_library()
+            saved = load_player_state()
+            if saved is not None and (not saved.account or saved.account == progress_account(self.config)):
+                self.menu.set_startup_resume(saved, rewind=False)
+        else:
+            self.menu.close_bluetooth_menu()
+        self.sync_output_volume()
+        self.bluetooth.used = False
+        start_bluetooth_status_worker(self.bluetooth.status_results)
+        return notice.frame
 
     def show_update_if_active(self, now: float) -> bool:
         if now - self.last_software_update_load >= DEFAULT_SOFTWARE_UPDATE_REFRESH_SECONDS:
@@ -802,6 +859,8 @@ class OledServiceLoop:
             self.software_update_screen_visible = False
             return False
         drain_input_events(self.events)
+        if self.receiver.active:
+            self.receiver.suspend()
         self.spoken_navigation.cancel()
         self.screen.saver_visible = False
         self.screen.set_brightness(DEFAULT_ACTIVE_BRIGHTNESS_PERCENT)
@@ -855,12 +914,10 @@ class OledServiceLoop:
 
     def sync_output_volume(self) -> bool:
         volume_snapshot = self.playback.state
-        output_changed = (
-            volume_snapshot.output_volumes is not None
-            and volume_snapshot.volume_output != self.volume_output
-        )
+        output = "speaker" if self.receiver.active else volume_snapshot.volume_output
+        output_changed = volume_snapshot.output_volumes is not None and self.volume_output != output
         if output_changed:
-            self.volume_output = volume_snapshot.volume_output
+            self.volume_output = output
             output_volume = volume_snapshot.output_volumes.for_output(self.volume_output)
             self.volume, self.muted = output_volume.percent, output_volume.muted
             self.last_volume_state = (self.volume, self.muted)
@@ -895,7 +952,10 @@ class OledServiceLoop:
         else:
             actions = self.read_dials()
         actions.changed |= output_changed
-        self.poll_bluetooth(actions)
+        if self.receiver.active:
+            actions.pause = actions.resume = False
+        else:
+            self.poll_bluetooth(actions)
         self.apply_dial_volume(actions)
         self.note_dial_activity(actions, now, brightness)
         self.menu.tick_section_letter(menu_elapsed)
@@ -938,9 +998,11 @@ class OledServiceLoop:
             software_volume_only=self.software_volume_only,
             bluetooth_enabled=self.bluetooth.enabled,
             bluetooth_connected=self.bluetooth.connected,
-            control_click_feedback=(self.play_click if self.config.control_click_enabled else None),
+            control_click_feedback=(
+                self.play_click if self.config.control_click_enabled and not self.receiver.active else None
+            ),
             spoken_navigation_feedback=(
-                self.announce_selection if self.config.spoken_navigation_enabled else None
+                self.announce_selection if self.config.spoken_navigation_enabled and not self.receiver.active else None
             ),
             spoken_navigation_cancel=(
                 self.spoken_navigation.cancel if self.config.spoken_navigation_enabled else None
@@ -1028,6 +1090,16 @@ class OledServiceLoop:
         now: float,
     ) -> DisplayFrame | None:
         for command in commands:
+            if command.type == CommandType.START_RECEIVER:
+                if self.start_receiver(now):
+                    overlay = None
+                continue
+            if command.type == CommandType.RECEIVER_SELECT:
+                self.receiver.select()
+                continue
+            if command.type == CommandType.STOP_RECEIVER:
+                self.receiver.stop()
+                continue
             if command.type == CommandType.PLAY_BOOK:
                 input_age = (
                     max(0.0, time.monotonic() - command.selected_at)
@@ -1061,6 +1133,8 @@ class OledServiceLoop:
                 self.bookmark_requests.append(self.playback.save_bookmark())
                 overlay = TwoLineFrame("Saving bookmark", "Audiobookshelf")
                 continue
+            if command.type == CommandType.SET_BLUETOOTH_ENABLED and self.bluetooth.web_picker:
+                self.bluetooth.web_speaker_action(self.speakers, "speaker_cancel", "")
             command_overlay = handle_menu_command(
                 command, self.menu, self.playback, self.bluetooth.results
             )
@@ -1077,6 +1151,69 @@ class OledServiceLoop:
             if command_overlay is not None:
                 overlay = command_overlay
         return overlay
+
+    def start_receiver(self, now: float, *, restore: bool = False) -> bool:
+        if self.receiver.active:
+            return False
+        self.bluetooth.web_picker = False
+        released = self.speakers.finish_cancelling()
+        self.spoken_navigation.cancel()
+        self.receiver.start(self.playback.hand_audio_to_receiver(), released, restore=restore)
+        self.menu.open_phone_receiver()
+        self.sync_output_volume()
+        self.screen.last_input_at = now
+        self.screen.overlay = None
+        self.screen.invalidate_home(now)
+        return True
+
+    def bluetooth_snapshot(self) -> dict:
+        return {
+            "receiver": {
+                "active": self.receiver.active,
+                "pairing": self.receiver.pairing,
+                "session": self.receiver.session_id if self.receiver.active else "",
+                "title": self.receiver.frame.top,
+                "detail": self.receiver.frame.bottom,
+                "approval": self.receiver.approval_token,
+            },
+            "speakers": self.bluetooth.speaker_status(self.speakers),
+        }
+
+    def apply_web_bluetooth(self, command: WebPlayerCommand, now: float) -> bool:
+        if (
+            abs(time.time() - command.created_at) > 30
+            or not valid_target(command.action, command.device_address, command.session_key)
+        ):
+            return False
+        if command.action == "receiver_start":
+            return self.start_receiver(now)
+        if command.action == "receiver_confirm":
+            return self.receiver.confirm(command.session_key)
+        if command.action == "receiver_stop":
+            if not self.receiver.active or command.session_key != self.receiver.session_id:
+                return False
+            self.receiver.stop()
+            return True
+        if self.receiver.active or command.action not in SPEAKER_ACTIONS:
+            return False
+        applied = self.bluetooth.web_speaker_action(self.speakers, command.action, command.device_address)
+        if applied and command.action == "speaker_cancel" and self.menu.screen == Screen.BLUETOOTH_DEVICES:
+            self.menu.close_bluetooth_menu()
+        return applied
+
+    def read_web_playback_commands(self, now: float) -> list[WebPlayerCommand]:
+        playback_commands = []
+        for command in self.web_commands.read():
+            if command.action not in BLUETOOTH_ACTIONS:
+                playback_commands.append(command)
+                continue
+            try:
+                applied = self.apply_web_bluetooth(command, now)
+            except (OSError, RuntimeError) as error:
+                print(f"Bluetooth command failed: {type(error).__name__}")
+                applied = False
+            save_command_result(command, "applied" if applied else "rejected")
+        return playback_commands
 
     def run_web_commands(
         self, overlay: DisplayFrame | None, now: float, brightness: int
@@ -1101,11 +1238,12 @@ class OledServiceLoop:
             self.menu,
             self.volume,
             self.muted,
-            commands=self.web_commands.read(),
+            commands=self.read_web_playback_commands(now),
             request_catalogue=catalogue_requests.append,
             audio_test=self.audio_test,
             night_volume_limit=self.night_volume_limit,
             request_book=request_web_book,
+            receiver_active=self.receiver.active,
             listening_control=lambda command: apply_listening_control(
                 command,
                 self.playback,
@@ -1390,7 +1528,7 @@ class OledServiceLoop:
             if not isinstance(frame, SplashFrame) and not self.first_menu_drawn:
                 self.first_menu_drawn = True
                 self.gst_runtime.start_warmup()
-                if not effective_muted(self.volume, self.muted):
+                if not self.receiver.active and not effective_muted(self.volume, self.muted):
                     play_boot_chime(min(self.volume, self.night_volume_limit))
         self.web_status.publish(self.playback, self.volume, self.muted, display_drawn=True)
 
@@ -1404,6 +1542,7 @@ class OledServiceLoop:
             if self.amp_shutdown is not None:
                 cleanup.callback(self.amp_shutdown.close)
             cleanup.callback(self.spoken_navigation.close)
+            cleanup.callback(self.receiver.close)
             self.gst_runtime.stop_preloading()
             if self.speakers is not None:
                 self.speakers.close()

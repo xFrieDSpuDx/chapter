@@ -16,7 +16,7 @@ from http.server import ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
-from . import __version__
+from . import __version__, package_update
 from .api import AudiobookshelfClient, AudiobookshelfError
 from .audio_output_test import AUDIO_TEST_COMMAND, AUDIO_TEST_OUTPUTS
 from .audio_output_views import render_audio_output
@@ -142,6 +142,8 @@ from .system_diagnostics import collect_system_diagnostics, diagnostic_payload
 from .system_status_views import render_system_status
 from .theme_views import render_themes_page
 from .web_artwork import fetch_artwork
+from .web_bluetooth import load_bluetooth_status, valid_target
+from .web_bluetooth_views import render_bluetooth
 from .web_catalogue import CatalogueLoader
 from .web_device_status import BluetoothStatusCache, WifiStatusCache
 from .web_library import (
@@ -178,6 +180,7 @@ web_catalogue = CatalogueLoader()
 web_bluetooth = BluetoothStatusCache()
 web_wifi = WifiStatusCache()
 web_reads = WebReads()
+package_update_reads = WebReads()
 download_space = DownloadSpace()
 
 
@@ -311,6 +314,14 @@ class SetupHandler(SetupHTTPHandler):
                 saved=one(fields, "saved") == "1",
             ))
             return
+        if path == "/settings/bluetooth":
+            self.send_html(200, render_bluetooth(self.csrf_token()))
+            return
+        if path == "/settings/bluetooth/status":
+            request = one(fields, "request")
+            outcome = command_result(request) if re.fullmatch(r"[0-9a-f]{32}", request) else ""
+            self.send_json({**load_bluetooth_status(), "outcome": outcome})
+            return
         if path == "/settings/audio-output":
             request_id = one(fields, "request")
             if not re.fullmatch(r"[0-9a-f]{32}", request_id):
@@ -443,6 +454,7 @@ class SetupHandler(SetupHTTPHandler):
             "/system/settings-restore": self.handle_settings_restore_post,
             "/settings/night-mode": self.handle_night_mode_post,
             "/settings/audio-test": self.handle_audio_test_post,
+            "/settings/bluetooth": self.handle_bluetooth_post,
             "/login": self.handle_login_post,
         }
         handler = handlers.get(path)
@@ -850,6 +862,17 @@ class SetupHandler(SetupHTTPHandler):
         save_library_sort_setting(one(fields, "library_sort_mode"))
         self.redirect_home("settings", anchor="book-preferences")
 
+    def handle_bluetooth_post(self) -> None:
+        fields = self.post_fields() or {}
+        action = one(fields, "action")
+        address = one(fields, "address").upper()
+        session = one(fields, "session")
+        if not valid_target(action, address, session):
+            self.send_request_error(400, "Choose an available Bluetooth action.")
+            return
+        command = queue_web_player_command(action, device_address=address, session_key=session)
+        self.send_player_command_response(command.id)
+
     def handle_audio_test_post(self) -> None:
         output = AUDIO_TEST_OUTPUTS.get(one(self.post_fields() or {}, "output"))
         if output is None:
@@ -1198,7 +1221,7 @@ class SetupHandler(SetupHTTPHandler):
 
     def handle_system_update_post(self) -> None:
         if os.environ.get("CHAPTER_RELEASE_SOURCE") == "local":
-            self.send_request_error(409, "This release is installed locally. Use the local release installer.")
+            self.handle_package_update_post()
             return
         with update_request_lock:
             if update_state_is_active(load_update_state()):
@@ -1220,6 +1243,41 @@ class SetupHandler(SetupHTTPHandler):
             active_tab="system",
         )
         schedule_software_update()
+
+    def handle_package_update_post(self) -> None:
+        if not package_update.SOURCE.exists():
+            self.send_request_error(409, "This release is installed locally. Use the local release installer.")
+            return
+        if not owner_sessions.access(self.owner_cookie()).signed_in:
+            self.send_request_error(403, "Set an owner password in Security and sign in to install updates.")
+            return
+        fields = self.post_fields() or {}
+        version, digest = one(fields, "version"), one(fields, "offer_id")
+        if not package_update.newer_version(version) or not package_update.SHA256.fullmatch(digest):
+            self.send_request_error(400, "Review the available release before installing it.")
+            return
+        with update_request_lock:
+            if update_state_is_active(load_update_state()):
+                self.send_request_error(409, "A software update is already running.")
+                return
+            try:
+                current = package_update.selected_package()
+                offer = package_update.available_offer(current.build)
+            except (OSError, ValueError, TypeError, KeyError, package_update.PackageUpdateError):
+                self.send_request_error(503, "The package update source could not be checked. Try again shortly.")
+                return
+            if offer is None or (offer.version, offer.digest) != (version, digest):
+                self.send_request_error(409, "The available release changed. Review it again in System.")
+                return
+            package_update.save_status("downloading", version, "Downloading and checking the reviewed package.")
+            try:
+                run_system_command(package_update.update_command(version, digest))
+            except (OSError, subprocess.CalledProcessError) as error:
+                print(f"Package update could not start: {error}", flush=True)
+                package_update.save_status("failed", version, "The package installer could not start. Try again.")
+                self.send_request_error(503, "The package installer could not start. Try again.")
+                return
+        self.redirect_home("system")
 
     def handle_system_reset_post(self) -> None:
         restore_device_defaults()
@@ -1287,7 +1345,15 @@ class SetupHandler(SetupHTTPHandler):
 
     def send_system_update_status_json(self) -> None:
         if os.environ.get("CHAPTER_RELEASE_SOURCE") == "local":
-            self.send_json({"phase": "local", "updateAvailable": False, "message": "Installed from a local package."})
+            if not package_update.SOURCE.exists():
+                self.send_json({"phase": "local", "updateAvailable": False, "message": "Installed from a local package."})
+            elif not owner_sessions.access(self.owner_cookie()).signed_in:
+                self.send_json({
+                    "phase": "owner", "updateAvailable": False,
+                    "message": "Set an owner password in Security and sign in to install updates.",
+                })
+            else:
+                self.send_json(package_update.status_payload(package_update_reads))
             return
         self.send_json(update_status_payload())
 

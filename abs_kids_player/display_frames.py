@@ -188,7 +188,7 @@ class StartupResumeFrame:
 class BluetoothMenuFrame:
     enabled: bool
     selected_index: int = 2
-    options: tuple[str, str, str] = ("Back", "Disable", "Speakers")
+    options: tuple[str, ...] = ("Back", "Disable", "Speakers", "Phone")
     muted: bool = False
     bluetooth_connected: bool = False
 

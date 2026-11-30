@@ -104,6 +104,26 @@ class PlaybackOwnerTest(unittest.TestCase):
             )
         )
 
+    def test_receiver_handoff_saves_once_on_the_playback_thread_and_cancels_an_open(self):
+        self.choose("first")
+        self.wait_for_result()
+        self.choose("superseded-by-receiver")
+        save_and_close = Mock(return_value=81.5)
+        save_threads = []
+        def stop_listening():
+            save_threads.append(threading.current_thread())
+            self.engine.release_pipeline()
+            return save_and_close()
+
+        with patch.object(self.engine, "stop_listening", side_effect=stop_listening):
+            handoff = self.owner.hand_audio_to_receiver()
+            self.assertEqual(handoff.result(timeout=2), 81.5)
+            self.assertFalse(self.owner.loading_book)
+            self.assertIsNone(self.owner.advance_book_request())
+        save_and_close.assert_called_once_with()
+        self.assertEqual(self.engine.started_books, ["first"])
+        self.assertEqual(save_threads, [self.engine.operations[0][1]])
+
     def test_speed_changes_only_apply_to_the_requested_session(self):
         self.choose("first")
         self.wait_for_result()

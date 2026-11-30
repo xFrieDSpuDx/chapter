@@ -1,11 +1,11 @@
-"""State and background jobs for the OLED speaker picker."""
+"""State and background jobs for the shared speaker picker."""
 
 from __future__ import annotations
 
 import queue
 import threading
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .bluetooth_audio import BluetoothActionResult
 from .bluetooth_commands import check_cancelled
@@ -48,6 +48,18 @@ class SpeakerPicker:
             self._job = None
         # Workers publish only into their own queue, including after Back or a newer scan.
         self._events = queue.SimpleQueue()
+
+    def finish_cancelling(self) -> Future:
+        self.close()
+        # The single worker releases discovery before running this job.
+        return self._worker.submit(lambda: None)
+
+    def request(self, address: str, *, disconnect: bool = False) -> bool:
+        for speaker in self.devices:
+            if speaker.address == address and (not disconnect or speaker.connected):
+                self._choose_speaker(speaker, disconnect)
+                return True
+        return False
 
     def shutdown(self):
         self.close()
@@ -131,6 +143,13 @@ class SpeakerPicker:
                 self.failed = True
                 self.selection = "retry"
             elif kind == "finished":
+                self.devices = tuple(
+                    replace(speaker, paired=True, connected=bool(value.connected))
+                    if speaker.address == value.device_address else speaker
+                    for speaker in self.devices
+                )
+                self.target = None
+                self.stage = ""
                 self.close()
                 return value
         return None

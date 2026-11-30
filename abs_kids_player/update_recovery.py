@@ -27,6 +27,8 @@ RECOVERY_SERVICE = "audiobookshelf-player-update-recovery.service"
 RECOVERY_PROGRAM = Path("/usr/local/sbin/chapter-update-recovery")
 SERVICE_HEALTH_TIMEOUT = 60.0
 SERVICE_STABILITY_SECONDS = 5.0
+RECEIVER_PROFILE = Path("/etc/systemd/system/bluealsa.service.d/chapter-bluealsa-receiver.conf")
+BACKGROUND_BLUETOOTH_PLAYER = "bluealsa-aplay.service"
 
 INSTALLER_FILES = tuple(Path("/etc/systemd/system") / f"audiobookshelf-player-{name}.service" for name in (
     "boot-splash", "oled", "setup", "bluetooth-unblock", "update", "update-recovery", "port80-forward",
@@ -35,6 +37,7 @@ INSTALLER_FILES = tuple(Path("/etc/systemd/system") / f"audiobookshelf-player-{n
     RECOVERY_PROGRAM,
     Path("/etc/NetworkManager/dnsmasq-shared.d/audiobookshelf-player-captive-portal.conf"),
     Path("/etc/asound.conf"),
+    RECEIVER_PROFILE,
 )
 
 
@@ -185,9 +188,27 @@ def restore_deployment(journal: Path, runner: Callable, *, after_reboot: bool = 
     runner(checkout_command([*git, "checkout", "--force", "--detach", commit]), timeout=30)
     # git may be using buffered writes. Finish flushing the restored checkout before clearing the recovery record.
     os.sync()
-    DeploymentBackup.from_manifest(journal / "files", state["files"]).restore()
+    profiles_changed = False
+    deployment = DeploymentBackup.from_manifest(journal / "files", state["files"])
+    if not after_reboot and RECEIVER_PROFILE in deployment.files:
+        current = RECEIVER_PROFILE.read_bytes() if RECEIVER_PROFILE.is_file() else None
+        saved = deployment.files[RECEIVER_PROFILE]
+        profiles_changed = current != (saved[0].read_bytes() if saved else None)
+    deployment.restore()
     runner(["systemctl", "daemon-reload"], timeout=30)
+    if profiles_changed:
+        runner(["systemctl", "restart", "bluealsa.service"], timeout=30)
+        if not RECEIVER_PROFILE.is_file():
+            restore_background_bluetooth_player(runner)
     return state
+
+
+def restore_background_bluetooth_player(runner: Callable) -> None:
+    try:
+        runner(["systemctl", "is-enabled", "--quiet", BACKGROUND_BLUETOOTH_PLAYER], timeout=30)
+    except subprocess.CalledProcessError:
+        return
+    runner(["systemctl", "start", BACKGROUND_BLUETOOTH_PLAYER], timeout=30)
 
 
 def discard_journal(journal: Path) -> None:

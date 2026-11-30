@@ -304,7 +304,7 @@ If you use a release checkout that supports owner login, run the same command fr
 
 ### Installed from a local Debian package
 
-If **System** says **Local package installed**, follow the [local Pi release guide](local-pi-release.md) to install the matching package, verify it after a reboot or return to the bundled previous build. Both builds use the same downloads and listening state.
+If **System** says **Local package installed**, follow the [local Pi release guide](local-pi-release.md) to install the matching package, verify it after a reboot or return to the bundled previous build. Both builds use the same downloads and listening state. A package with web update support can check a [trusted release source](local-pi-release.md#enable-in-app-package-updates) from **System** once the Pi administrator configures it.
 
 ### Installed from a published release
 

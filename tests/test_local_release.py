@@ -9,10 +9,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from scripts.local_release import release
-from scripts.local_release.pi_inventory import package_id
+from scripts.local_release.pi_inventory import download_inventory, package_id
 
 
 class LocalReleaseTest(unittest.TestCase):
@@ -23,6 +23,8 @@ class LocalReleaseTest(unittest.TestCase):
         self.candidate = self.bundle / "candidate"
         for path in (self.fallback, self.candidate):
             path.mkdir(parents=True)
+        guard = Path(__file__).resolve().parents[1] / "deploy" / release.APLAY_GUARD
+        (self.bundle / guard.name).write_bytes(guard.read_bytes())
         self.systemd = self.root / "etc/systemd/system"
         self.ram = self.root / "run/systemd/system"
         self.records = self.root / "var/lib/chapter-local-release"
@@ -82,6 +84,8 @@ class LocalReleaseTest(unittest.TestCase):
             )
 
     def command(self, *args, **kwargs):
+        if args == ("systemctl", "show", release.BLUEALSA_APLAY, "--property=LoadState", "--value"):
+            return "loaded"
         if args[:2] == ("systemctl", "show"):
             return "enabled"
         if args[:2] == ("systemctl", "start"):
@@ -130,6 +134,55 @@ class LocalReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "inventory"):
             release.verify_boot()
 
+    def test_receiver_profile_is_installed_only_for_builds_that_support_it(self):
+        profile = self.candidate / release.RECEIVER_PROFILE
+        profile.parent.mkdir()
+        profile.write_text("[Service]\nExecStart=receiver-enabled\n")
+        installed = self.systemd / "bluealsa.service.d" / profile.name
+        release.activate(self.manifest)
+        self.assertEqual(installed.read_bytes(), profile.read_bytes())
+        guard = self.systemd / "bluealsa-aplay.service.d" / release.APLAY_GUARD
+        self.assertIn(
+            "ConditionPathExists=!/etc/systemd/system/bluealsa.service.d/chapter-bluealsa-receiver.conf",
+            guard.read_text(),
+        )
+        self.runner.assert_has_calls([
+            call("systemctl", "stop", release.BLUEALSA_APLAY),
+            call("systemctl", "restart", release.BLUEALSA),
+            call("systemctl", "start", *release.LIVE, timeout=120),
+        ])
+        release.switch(self.fallback)
+        self.assertFalse(installed.exists())
+        self.runner.assert_any_call("systemctl", "start", release.BLUEALSA_APLAY)
+
+    def test_package_stops_background_player_even_with_an_unchanged_receiver_profile(self):
+        profile = self.candidate / release.RECEIVER_PROFILE
+        profile.parent.mkdir()
+        profile.write_text("[Service]\nExecStart=receiver-enabled\n")
+        self.assertTrue(release.select_receiver_profile(self.candidate))
+        rollback_profile = self.fallback / release.RECEIVER_PROFILE
+        rollback_profile.write_bytes(profile.read_bytes())
+        self.runner.reset_mock()
+
+        release.activate(self.manifest)
+        release.switch(self.fallback)
+
+        commands = [entry.args for entry in self.runner.call_args_list]
+        self.assertEqual(commands.count(("systemctl", "stop", release.BLUEALSA_APLAY)), 2)
+        self.assertNotIn(("systemctl", "restart", release.BLUEALSA), commands)
+        self.assertNotIn(("systemctl", "start", release.BLUEALSA_APLAY), commands)
+
+    def test_interrupted_receiver_install_restores_the_previous_profile_on_boot(self):
+        profile = self.candidate / release.RECEIVER_PROFILE
+        profile.parent.mkdir()
+        profile.write_text("[Service]\nExecStart=receiver-enabled\n")
+        release.select_receiver_profile(self.candidate)
+        release.select_release(self.candidate)
+        (self.records / "pending.json").write_text(json.dumps({"boot": self.boot.read_text()}))
+        self.reboot()
+        self.assertFalse((self.systemd / "bluealsa.service.d" / profile.name).exists())
+        self.assertEqual(release.CURRENT.resolve(), self.fallback)
+
     def test_failed_health_switches_all_services_back_and_survives_reboot(self):
         def unhealthy(target, since):
             if target == self.candidate:
@@ -157,6 +210,46 @@ class LocalReleaseTest(unittest.TestCase):
         self.assertEqual(release.CURRENT.resolve(), self.fallback)
         self.require_running(self.fallback, 0)
         release.confirm_books(json.loads((self.records / "before.json").read_bytes()))
+
+    def test_failed_and_manual_rollback_keep_live_settings_audio_and_progress(self):
+        state = self.root / "state"
+        downloaded = state / "downloads/account/book"
+        downloaded.mkdir(parents=True)
+        (downloaded / "book.json").write_text(
+            json.dumps({"complete": True, "tracks": [{"url": "track-1", "size_bytes": 8}]})
+        )
+        audio = downloaded / "track-1"
+        progress = state / "player-state.json"
+        audio.write_bytes(b"one book")
+        progress.write_text('{"position": 80}')
+        release.CONFIG.write_text('{"volume": 13}')
+        release.OWNER.write_text('{"owner": "saved"}')
+        self.enterContext(patch.object(release, "inventory", side_effect=lambda: download_inventory(state)))
+        self.enterContext(patch.object(release.subprocess, "check_output", return_value=release.CONFIG.read_bytes()))
+
+        self.health.side_effect = [RuntimeError("OLED did not start"), None]
+        with self.assertRaisesRegex(RuntimeError, "restored"):
+            release.activate(self.manifest)
+        self.assertEqual(release.CURRENT.resolve(), self.fallback)
+        self.assertEqual(progress.read_text(), '{"position": 80}')
+
+        self.health.side_effect = self.require_running
+        release.activate(self.manifest)
+        progress.write_text('{"position": 93}')
+        release.CONFIG.write_text('{"volume": 16}')
+        self.reboot()
+        release.verify_boot()
+        with (
+            patch.object(release.os, "geteuid", return_value=0),
+            patch.object(sys, "argv", ["release.py", "rollback"]),
+        ):
+            release.main()
+        self.reboot()
+        self.assertEqual(release.CURRENT.resolve(), self.fallback)
+        self.assertEqual(progress.read_text(), '{"position": 93}')
+        self.assertEqual(release.CONFIG.read_text(), '{"volume": 16}')
+        self.assertEqual(release.OWNER.read_text(), '{"owner": "saved"}')
+        self.assertEqual(audio.read_bytes(), b"one book")
 
     def test_services_drop_an_inherited_trial_flag_and_identify_as_local_packages(self):
         for unit in (*release.LIVE, release.SPLASH):
@@ -340,7 +433,13 @@ class LocalPackageBuilderTest(unittest.TestCase):
         manifest = json.loads(result.stdout)
         self.assertEqual(manifest["previous_package"], self.previous.name)
         self.assertEqual(manifest["fallback"], self.build_id)
+        control = (self.stage / "DEBIAN/control").read_text()
+        self.assertIn(f"X-Chapter-Build: {manifest['candidate']}\n", control)
+        self.assertIn(f"X-Chapter-Fallback: {self.build_id}\n", control)
+        self.assertIn(f"X-Chapter-Previous-Package: {self.previous.name}\n", control)
         fallback = self.stage / "opt/chapter-player" / manifest["package"] / "fallback"
+        expected_guard = Path(__file__).resolve().parents[1] / "deploy" / release.APLAY_GUARD
+        self.assertEqual((fallback.parent / expected_guard.name).read_bytes(), expected_guard.read_bytes())
         for original in self.runtime.rglob("*"):
             if original.is_file():
                 self.assertEqual(

@@ -419,11 +419,15 @@ class PlaybackOwner:
                 self._worker.submit(self._run_on_engine, self._stop_engine).result()
 
     def stop_listening(self) -> float | None:
-        def stop() -> float | None:
-            self._paused_for_mute = False
-            return self._engine.stop_listening()
+        return self._submit(self._save_and_close_book).result()
 
-        return self._submit(stop).result()
+    def hand_audio_to_receiver(self) -> Future[float | None]:
+        self.cancel_book_request()
+        return self._submit(self._save_and_close_book)
+
+    def _save_and_close_book(self) -> float | None:
+        self._paused_for_mute = False
+        return self._engine.stop_listening()
 
     def _publish_snapshot(self, session_key: str = "") -> None:
         session = self._engine.session

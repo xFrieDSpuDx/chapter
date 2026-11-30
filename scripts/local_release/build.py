@@ -12,6 +12,8 @@ from pi_inventory import package_id
 
 
 PROXY = Path("deploy/audiobookshelf-player-port80-proxy")
+RECEIVER_PROFILE = Path("deploy/chapter-bluealsa-receiver.conf")
+APLAY_GUARD = Path("deploy/chapter-bluealsa-aplay.conf")
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent.parent
 
@@ -22,7 +24,7 @@ def allowed(path):
         and not path.is_absolute()
         and ".." not in path.parts
         and (
-            path == PROXY
+            path in (PROXY, RECEIVER_PROFILE)
             or path.parts[0] == "abs_kids_player"
             and path.suffix
             in {
@@ -76,6 +78,7 @@ def stage_package(stage, fallback):
             "--",
             "abs_kids_player",
             str(PROXY),
+            str(RECEIVER_PROFILE),
         ],
         text=True,
     ).splitlines()
@@ -88,9 +91,14 @@ def stage_package(stage, fallback):
         shutil.copyfile(REPO / path, destination)
     previous = payload / "fallback"
     stage_fallback(fallback, previous)
+    version_file = candidate / "abs_kids_player/__init__.py"
+    version = re.search(r'^__version__ = "(\d+\.\d+\.\d+)"$', version_file.read_text(), re.MULTILINE)
+    if version is None:
+        raise ValueError("The candidate needs a Chapter version in X.Y.Z format")
     origin = {"previous_package": fallback.name}
     for name in ("release.py", "pi_inventory.py", "pi_checks.py"):
         shutil.copyfile(SCRIPTS / name, payload / name)
+    shutil.copyfile(REPO / APLAY_GUARD, payload / APLAY_GUARD.name)
     for build in (candidate, previous):
         for path in (
             PROXY,
@@ -119,6 +127,8 @@ def stage_package(stage, fallback):
     control.mkdir()
     (control / "control").write_text(
         f"Package: {package}\nVersion: 1\nArchitecture: all\nMaintainer: Chapter local build\n"
+        f"X-Chapter-Version: {version[1]}\nX-Chapter-Build: {manifest['candidate']}\n"
+        f"X-Chapter-Fallback: {manifest['fallback']}\nX-Chapter-Previous-Package: {fallback.name}\n"
         "Description: Chapter Player offline release and rollback for an existing appliance\n"
     )
     files = sorted(p for p in (stage / "opt").rglob("*") if p.is_file())
