@@ -779,7 +779,8 @@ class GStreamerPlayback:
         self._remember_volume()
         if self.muted:
             self._interrupt_startup_probe()
-        self.apply_audio_state()
+        # Keep consecutive dial turns and web commands from queuing playback fades.
+        self.set_output_volume(self.target_effective_volume())
 
     def set_spoken_navigation_ducked(self, ducked: bool) -> None:
         if self.spoken_navigation_ducked == ducked:

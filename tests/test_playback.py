@@ -704,15 +704,18 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(playback.audio_output_device, "")
         self.assertIsNone(playback.playbin.properties["audio-sink"])
 
-    def test_set_volume_state_applies_gstreamer_volume(self) -> None:
+    def test_volume_changes_apply_in_order_without_waiting_for_fades(self) -> None:
         playback = GStreamerPlayback()
         playback.playbin = FakePlaybin()
 
-        playback.set_volume_state(75, muted=False)
+        with patch("abs_kids_player.playback.time.sleep") as sleep:
+            playback.set_volume_state(70, muted=False)
+            playback.set_volume_state(75, muted=False)
 
+        sleep.assert_not_called()
         self.assertEqual(playback.volume_percent, 75)
         self.assertFalse(playback.muted)
-        self.assertAlmostEqual(playback.playbin.properties["volume"], 0.75)
+        self.assertEqual(playback.playbin.volume_values, [0.70, 0.75])
         self.assertNotIn("mute", playback.playbin.properties)
 
     def test_spoken_navigation_temporarily_ducks_and_restores_playback(self) -> None:
@@ -728,15 +731,17 @@ class PlaybackTest(unittest.TestCase):
         self.assertAlmostEqual(ducked_volume, 0.75 * SPOKEN_NAVIGATION_DUCK_FACTOR)
         self.assertAlmostEqual(playback.playbin.properties["volume"], 0.75)
 
-    def test_muted_volume_sets_effective_gstreamer_volume_to_zero(self) -> None:
+    def test_mute_sets_effective_gstreamer_volume_to_zero_without_a_fade(self) -> None:
         playback = GStreamerPlayback()
         playback.playbin = FakePlaybin()
 
-        playback.set_volume_state(75, muted=True)
+        with patch("abs_kids_player.playback.time.sleep") as sleep:
+            playback.set_volume_state(75, muted=True)
 
+        sleep.assert_not_called()
         self.assertEqual(playback.volume_percent, 75)
         self.assertTrue(playback.muted)
-        self.assertEqual(playback.playbin.properties["volume"], 0.0)
+        self.assertEqual(playback.playbin.volume_values, [SILENCE_VOLUME])
         self.assertNotIn("mute", playback.playbin.properties)
 
     def test_zero_volume_counts_as_muted(self) -> None:
